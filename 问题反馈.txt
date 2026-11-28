@@ -8,5 +8,5 @@ python web_platform/web_gradio.py
 ssh -N -L 8077:127.0.0.1:7866 CuhkszTeam@10.67.43.7
 CuhkszTeam@10.67.43.7's password: 
 
-
+http://localhost:8077/
 无法访问此网站localhost 拒绝了我们的连接请求。
