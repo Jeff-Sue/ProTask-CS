@@ -1,1 +1,1 @@
-curl --noproxy '*' --max-time 10 -I http://127.0.0.1:7866/
+ssh -v -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 127.0.0.1:8077:127.0.0.1:7866 CuhkszTeam@10.67.43.7
