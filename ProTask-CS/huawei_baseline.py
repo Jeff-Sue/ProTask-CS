@@ -1,141 +1,74 @@
-import requests
+"""华为客服客户端。无导入副作用；每个对话使用独立 session_id。"""
+import html
 import os
-import sys
 import re
-import json
-import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import requests
 
-def clean_html(raw_html):
-    # 去除所有 HTML 标签
-    clean = re.sub(r'<[^>]+>', '', raw_html)
-    # 去除多余空白
-    clean = re.sub(r'\s+', ' ', clean).strip()
-    clean.replace('&nbsp','')
-    return clean
+URL = os.getenv('HUAWEI_BASELINE_URL', 'http://10.67.43.14:8276/start_support_assistant')
+TIMEOUT = float(os.getenv('HUAWEI_BASELINE_TIMEOUT', '120'))
 
 
-def split_role(input_pure_text):
-    input_text_split = input_pure_text.split('\n')
-    new_input_text_split = []
-    new_input_text_line = ""
-
-    for input_text_line in input_text_split:
-        line = input_text_line.strip()
-
-        # 遇到新角色行：先保存上一段，再开启新段
-        if line.startswith('user:') or line.startswith('assistant:'):
-            if new_input_text_line:
-                new_input_text_split.append(new_input_text_line.strip())
-            new_input_text_line = line
-        else:
-            # 非角色行，拼接到当前段（保留换行）
-            if new_input_text_line:
-                new_input_text_line += '\n' + line
-            else:
-                # 兼容文本开头不是 user/assistant 的情况
-                new_input_text_line = line
-
-    # 收尾
-    if new_input_text_line:
-        new_input_text_split.append(new_input_text_line.strip())
-
-    return new_input_text_split
+def clean_html(text):
+    text = re.sub(r'<(?:br\s*/?|/p|/div)>', '\n', text, flags=re.I)
+    return html.unescape(re.sub(r'<[^>]+>', '', text)).strip()
 
 
-def process_input_pure_text(input_pure_text):
-    test_input = {
-        "session_id": "abc123",
-        "FLAG_AIG_completed": False,
-        "old_messages": [],
-        "new_messages": [],
-        "language": "zh",
-    }
-    new_input_text_split = split_role(input_pure_text)
-    
-    for input_text_line in new_input_text_split:
-        if '用户：' in input_text_line or '用户:' in input_text_line:
-            tmp_role = 'user'
-            text_content = input_text_line[3:].strip()
-        elif 'user:' in input_text_line or 'user：' in input_text_line:
-            tmp_role = 'user'
-            text_content = input_text_line[5:].strip()
-        elif 'robot:' in input_text_line or len(input_text_line)<3:
-            continue
-        else:
-            tmp_role = 'assistant'
-            if '坐席助手' in input_text_line:
-                text_content = input_text_line[5:].strip()
-            elif 'assistant' in input_text_line:
-                text_content = input_text_line[10:].strip()
-            else:
-                text_content = input_text_line[3:].strip()
-        msg = {'role': tmp_role, 'content': {"text": text_content, "files": []}}
-        test_input['new_messages'].append(msg)
-    return test_input
+def extract_reply(data):
+    path = os.getenv('HUAWEI_RESPONSE_PATH', '').strip()
+    if path:
+        value = data
+        for key in path.split('.'):
+            value = value[int(key)] if isinstance(value, list) else value[key]
+        if isinstance(value, str) and value.strip():
+            return clean_html(value)
+        raise ValueError('HUAWEI_RESPONSE_PATH 指向的字段不是有效文本')
+    # 仅识别常见的明确回复字段；未知结构必须确认，不能把整个 JSON 当回复。
+    if isinstance(data, str) and data.strip():
+        return clean_html(data)
+    if isinstance(data, dict):
+        for key in ('response', 'answer', 'reply', 'text'):
+            value = data.get(key)
+            if isinstance(value, str) and value.strip():
+                return clean_html(value)
+        for key in ('data', 'result'):
+            if isinstance(data.get(key), dict):
+                try:
+                    return extract_reply(data[key])
+                except ValueError:
+                    pass
+    raise ValueError('未识别华为回复字段，请配置 HUAWEI_RESPONSE_PATH，例如 data.answer；返回字段：' + ','.join(data.keys() if isinstance(data, dict) else []))
 
 
-def split_role(text):
-    pattern = re.compile(r'(user|assistant)\s*[：:]\s*(.*?)(?=(?:\n(?:user|assistant)\s*[：:])|\Z)', re.S)
-    result = []
-    for role, content in pattern.findall(text):
-        result.append(f"{role}: {content}")
+def reply(history, session_id, transport=None):
+    messages = [{'role': m['role'], 'content': {'text': m['content'], 'files': []}} for m in history]
+    payload = dict(session_id=session_id, FLAG_AIG_completed=False,
+                   old_messages=[], new_messages=messages, language='zh')
+    # 保留原接口全历史输入约定，不推测 old_messages 的增量协议。
+    sender = transport or requests
+    response = sender.post(URL, json=payload, timeout=TIMEOUT)
+    response.raise_for_status()
+    data = response.json()
+    return extract_reply(data), data
+
+
+def test_pipeline(input_pure_text, session=None, session_id=None):
+    """兼容旧文本调用；返回原始 JSON 和回复，不写共享 res.json。"""
+    import uuid
+    pattern = r'(user|assistant)\s*[：:]\s*(.*?)(?=\n(?:user|assistant)\s*[：:]|\Z)'
+    history = [{'role': role, 'content': text.strip()} for role, text in re.findall(pattern, input_pure_text, re.S)]
+    if not history or history[-1]['role'] != 'user':
+        raise ValueError('输入必须包含 user: 且最后一条为用户消息')
+    import time
+    messages = [{'role': m['role'], 'content': {'text': m['content'], 'files': []}} for m in history]
+    payload = dict(session_id=session_id or 'baseline_' + uuid.uuid4().hex,
+                   FLAG_AIG_completed=False, old_messages=[], new_messages=messages, language='zh')
+    started = time.perf_counter()
+    response = (session or requests).post(URL, json=payload, timeout=TIMEOUT)
+    response.raise_for_status()
+    raw = response.json()
+    if not isinstance(raw, dict):
+        raise ValueError('批量接口预期返回 JSON 对象')
+    result = dict(raw)
+    result.update(model_input=payload, dialogue_content=[m['role'] + ': ' + m['content'] for m in history],
+                  cost_time=time.perf_counter()-started)
     return result
-
-
-def test_pipeline(input_pure_text, session=None):
-    url = "http://10.67.43.14:8276/start_support_assistant"
-    headers = {"Content-Type": "application/json"}
-
-    # # 第一种输入方式，直接使用标准格式
-    # test_input = {
-    #     "session_id": "abc123",
-    #     "FLAG_AIG_completed": False,
-    #     "old_messages": [],
-    #     "new_messages": [
-    #         {"role": "agent", "content": {"text": "您好，您已接入IT热线，请问有什么可以帮您的？", "files": []}},
-    #         {
-    #             "role": "user",
-    #             "content": {
-    #                 "text": "english?",
-    #                 "files": []
-    #             }
-    #         },
-    #     ],
-    #     "language": "zh",
-    # }
-
-    # 第二种输入方式，使用前处理函数
-    # input_pure_text = '''user: welink语音 提示 检测到隐私权限设置 启动异常2025-10-14 17:29:15。我的语音其他人听不到，别人听不到我的声音'''
-
-    test_input = process_input_pure_text(input_pure_text)
-    # print("模型输入：", test_input)
-
-    payload = test_input
-    start_time = time.time()
-
-    ## 多个并发请求
-    sess = session or requests.Session()
-    response = sess.post(url, json=payload, headers=headers)
-    # response = requests.post(url, json=payload, headers=headers)
-    end_time = time.time()
-    if response.status_code == 200:
-        result = response.json()
-        result['model_input'] = test_input
-        result['dialogue_content'] = split_role(input_pure_text)
-        result['cost_time'] = end_time-start_time
-        # print("\nreturn结果:", clean_html(str(result)))
-        with open("res.json", "w", encoding="utf-8") as f:
-            json.dump(result, f, indent=2, ensure_ascii=False)
-        # print(f"\n本次耗时：{end_time-start_time}秒")
-    else:
-        print("请求失败:", response.status_code, response.text)
-
-    return result
-
-if __name__ == "__main__":
-    test_pipeline()
-
-
-
-
