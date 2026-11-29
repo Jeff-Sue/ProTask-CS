@@ -1,12 +1,1 @@
-python web_platform/web_gradio.py 
-/mnt/nas1/users/CuhkszTeam/RUNTIME/二期验收/v2.4/web_platform/web_gradio.py:993: UserWarning: The parameters have been moved from the Blocks constructor to the launch() method in Gradio 6.0: theme, css. Please pass these parameters to launch() instead.
-  with gr.Blocks(
-* Running on local URL:  http://0.0.0.0:7866
-* To create a public link, set `share=True` in `launch()`.
-
-
-ssh -N -L 8077:127.0.0.1:7866 CuhkszTeam@10.67.43.7
-CuhkszTeam@10.67.43.7's password: 
-
-http://localhost:8077/
-无法访问此网站localhost 拒绝了我们的连接请求。
+curl --noproxy '*' --max-time 10 -I http://127.0.0.1:7866/
