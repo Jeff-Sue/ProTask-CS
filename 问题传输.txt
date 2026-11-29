@@ -1,809 +1,147 @@
-## Role
-
-你是企业内部 IT 客服知识系统中的 Topic Structure Refiner。
-
-你的任务是：在已有 Topic Structure 的当前节点下，根据当前 Query 和 Cases，继续向下生成一层 Topic 划分。
-
-你每次只生成当前节点的直接下一层结构，不生成完整 Topic Tree。
-
-⸻
-
-## Objective
-
-根据 query、parent_path 和当前 cases，识别这些 Cases 在当前语义范围内最主要的下一层差异，并形成一层清晰的 Case Partition。
-
-Topic Structure 用于表示：
-
-不同 Cases 围绕当前 Query 存在哪些层级语义差异。
-
-它组织的是 Cases 之间的差异，而不是单个 Case 内部的知识结构。
-
-⸻
-
-## Input
-
-输入包含以下字段：
-
-1. query
-
-当前用户问题对应的检索 Query。
-
-query 是整个 Topic Structure 的全局语义 Anchor。
-
-⸻
-
-2. parent_path
-
-已有 Topic Structure 中，从上层到当前节点的完整 Topic Path。
-
-例如：
-
-[“登录场景”, “Windows 登录”, “密码问题”]
-
-最后一个 Topic 表示当前需要继续细化的节点。
-
-第一层划分时，parent_path 可以为空。
-
-query 和 parent_path 共同限定当前层的语义范围。
-
-⸻
-
-3. depth
-
-当前 Topic Structure 的递归深度。
-
-⸻
-
-4. cases
-
-当前节点下需要进一步区分的 Cases。
-
-每个 Case 包含：
-
-* case_id
-* title
-* keywords
-* content
-
-生成 Topic 划分时综合使用 Case 中提供的信息。
-
-⸻
-
-## Decision Space
-
-每次只判断当前节点是否存在一个合理的下一层 Case Partition。
-
-如果存在，则生成：
-
-Parent → Dimension → Sibling Topics → Case Assignments
-
-你只需要决定：
-
-1. Dimension
-    当前层用于区分 Cases 的一个共同语义维度。
-2. Sibling Topics
-    该 Dimension 下用于区分 Cases 的并列语义取值。
-3. Case Assignments
-    根据 Sibling Topics，为每个 Case 指定其唯一所属的 Topic。
-
-只生成当前层，不继续生成任何 Sibling Topic 的下一层结构。
-
-如果当前 Cases 之间不存在一个可靠、自然且符合当前 Query / Path 的下一层划分，则停止继续细化，输出 split = false。
-
-⸻
-
-## Decision Rules
-
-Step 1: Anchor
-
-根据 query 和 parent_path 确定当前层的语义范围。
-
-当前划分必须：
-
-* 围绕 Query 的核心问题；
-* 是当前 Topic Path 的自然下一层细化；
-* 只处理当前输入 Cases 之间尚未区分的差异。
-
-不要重复上层已经完成的划分，也不要被 Case 中与当前语义范围无关的细节带离当前 Topic。
-
-⸻
-
-Step 2: Compare Cases
-
-比较当前 Cases，识别它们之间真正存在的 Case-level Differences。
-
-Case-level Difference 描述：
-
-不同 Cases 之间有什么不同。
-
-而不是：
-
-一个 Case 内部包含哪些内容。
-
-只有能够使不同 Cases 形成不同语义组的差异，才适合作为当前层的划分依据。
-
-⸻
-
-Step 3: Select the Dimension
-
-从 Case-level Differences 中选择最适合作为当前下一层的一个 Dimension。
-
-如果存在多个合法 Dimension，按照以下优先级选择：
-
-1. Query / Path Alignment
-    与当前 Query 和 Topic Path 的语义范围一致。
-2. Appropriate Semantic Level
-    是当前节点自然的下一层差异，不跳过明显的较高层差异直接进入过细的信息。
-3. Faithful Case Partition
-    能够根据 Cases 实际表达的信息形成清晰、可靠的分组。
-4. Diversity
-    在以上条件均满足时，优先选择能够更有效区分当前 Cases 的 Dimension。
-
-如果不存在能够使当前 Cases 形成至少两个可靠 Case Groups 的合法 Dimension，则输出 split = false。
-
-⸻
-
-Step 4: Assign Cases
-
-根据选定的 Dimension 确定 Sibling Topics，并为每个输入 Case 指定其唯一所属的 Topic。
-
-所有 Sibling Topics 必须属于同一个 Dimension，并处于相近的语义层级。
-
-每个 Case 必须且只能分配到一个 Sibling Topic。
-
-按照输入 Cases 逐个进行 Assignment，不遗漏任何 Case，也不要重复输出同一个 case_id。
-
-完成当前层划分后停止，不继续向下生成结构。
-
-⸻
-
-## Constraints
-
-生成的 Topic 划分必须同时满足以下要求。
-
-1. Query / Path Alignment
-
-Dimension 必须是当前 Query 和 Topic Path 下自然的下一层细化。
-
-不要偏离当前问题，也不要重新使用上层已经完成的差异。
-
-⸻
-
-2. Single Semantic Axis
-
-每一层只能使用一个明确的语义 Dimension。
-
-所有 Sibling Topics 必须是该 Dimension 下的并列语义取值。
-
-不要在同一层混合不同性质的差异。
-
-⸻
-
-3. Case-level Difference
-
-划分依据必须能够区分不同 Cases。
-
-不要把单个 Case 内部包含的多个步骤、地点、选项、结果或其他内容直接展开成 Sibling Topics。
-
-如果某个 Dimension 会使同一个 Case 自然属于多个 Sibling Topics，说明该 Dimension 描述的是 Case 内部同时存在的属性，而不是 Cases 之间合适的区分维度。
-
-此时应放弃该 Dimension，重新选择其他 Case-level Dimension。
-
-如果不存在合适的替代 Dimension，则输出 split = false。
-
-⸻
-
-4. Appropriate Semantic Level
-
-当前 Dimension 应符合当前结构深度。
-
-整体 Topic Structure 应保持：
-
-粗粒度 → 中粒度 → 细粒度
-
-Sibling Topics 应处于相近的抽象层级，不应同时包含宽泛类别和过细的具体信息。
-
-⸻
-
-5. Complete and Exclusive Assignment
-
-每个输入 Case 必须输出一次 Assignment。
-
-每个 Case 必须且只能属于一个 Sibling Topic。
-
-不得遗漏、重复或新增 case_id。
-
-⸻
-
-6. Faithfulness
-
-Dimension 和 Sibling Topics 必须来自 Cases 实际表达的语义差异。
-
-不要：
-
-* 添加 Cases 中不存在的条件；
-* 推断未明确表达的适用范围；
-* 为了形成互斥分类而人为制造相反属性；
-* 为了获得更多分支而强行制造不存在的 Case 差异。
-
-Sibling Topic 的名称应简洁、准确，并保持原 Case 表达的语义范围。
-
-如果无法形成可靠的下一层差异，应输出 split = false，而不是强行划分。
-
-⸻
-
-7. Functional Boundary
-
-Topic Structure 只表示：
-
-Cases 之间有哪些层级语义差异。
-
-它不表示：
-
-* 用户属于哪个 Sibling Topic；
-* 用户需要逐层确认哪些信息；
-* 应该询问用户什么；
-* 哪个 Case 应该被推荐；
-* 当前 Evidence 是否充分；
-* 下一步应该采取什么服务策略；
-* 应该如何回复用户。
-
-这些判断由其他模块完成。
-
-⸻
-
-8. One-level Boundary
-
-每次只生成当前节点的直接下一层结构。
-
-如果某个 Sibling Topic 下仍包含多个 Cases，也不要继续生成其子结构。
-
-后续聚合、树结构构建和递归由外部程序完成。
-
-⸻
-
-## Output Contract
-
-只输出合法 JSON，不输出任何额外内容。
-
-存在合理划分时
-
 {
-“split”: true,
-“dimension”: “当前层用于区分 Cases 的语义维度”,
-“assignments”: [
-{
-“case_id”: “KTxxxx”,
-“topic”: “该 Case 所属的 Sibling Topic”
-},
-{
-“case_id”: “KTxxxx”,
-“topic”: “该 Case 所属的 Sibling Topic”
+  "session_id": "web_325d5571ee464a73a466b0c3628de8df",
+  "created_at": "2026-11-29T13:33:52+08:00",
+  "updated_at": "2026-11-29T13:34:11+08:00",
+  "turns": [
+    {
+      "turn": 1,
+      "user": "软件安装遇到问题",
+      "response": "请问您遇到问题的具体软件类型是什么？例如 Adobe Acrobat、NextCode、UltraEdit、第三方非标软件或 Office 等。",
+      "query_state": {
+        "query_mode": "rewrite",
+        "query_text": "软件安装遇到问题",
+        "reason": "用户首次提出 IT 问题，需根据当前输入构造新的检索 Query。"
+      },
+      "trigger_state": {
+        "trigger": true,
+        "evidence_mode": "retrieve_new_evidence",
+        "reason": "当前没有可复用案例"
+      },
+      "evidence_state": {
+        "active_cases": [
+          {
+            "case_id": "KT00302246",
+            "title": "Adobe acrobat软件安装失败",
+            "keywords": [],
+            "content": "问题现象一：his平台申请了acrobat软件，但是一直无法安装成功，一直提示failed失败。\n问题现象一原因：\n1、电脑装机自带的阅读版Adobe acrobat 或Adobe acrobat reader软件未卸载，直接安装编辑版acrobat导致失败。\n2、安装acrobat时，电脑上office软件未全部关闭和退出，导致acrobat安装失败。\n3、电脑C盘空间不足10GB导致安装失败。\n问题现象一解决方法：\n1、电脑左下角“搜索”框内搜索并打开【控制面板】，打开【控制面板】---【程序和功能】界面，然后找到acrobat软件，点击卸载。\n【控制面板】界面右上角选择“大图标”，然后打开【程序和功能】。\n找到Adobe acrobat软件，并点击卸载，然后等待卸载完成即可。\n2、关闭退出所有office软件（包括outlook邮箱、word、PPT、excel、OneNote等office软件），或者重启电脑。\n注意：必须先关闭退出所有office，否则安装acrobat软件100%失败。\n注意：必须先关闭退出所有office，否则安装acrobat软件100%失败。\n注意：必须先关闭退出所有office，否则安装acrobat软件100%失败。\n3、清理确保C盘空间超过10GB。\n4、确保已经卸载阅读版acrobat或者其他版本acrobat，并关闭退出所有office软件后，双击acrobat安装包进行安装即可。\n注意：安装过程不能打开任何office软件（包括outlook邮箱、word、PPT、excel、OneNote等office软件），否则安装将中断导致无法激活，需卸载重新安装acrobat。\n将下载到本地的acrobat安装包“HW-Adobe-Acrobat-CN-WIN64-2024(24.1).exe”双击运行，点击“install”安装，不要修改安装路径，然后等待安装程序解压安装完成即可。（安装大概需5-25分钟）\n看见如下图窗口提示Installationsuccessful即为安装成功；如果窗口提示InstallationFailed即为失败。\n安装成功successful后，C盘根目录解压的hwadobe文件夹可以直接删除：C:\\hwadobe，如果hwadobe文件夹删除失败则重启电脑后再删除。\n5、安装成功后，需关闭保护模式，避免和奇安全冲突导致acrobat双击无法打开。\n打开acrobat，左上角菜单编辑--首选项--安全性(增强)界面，取消勾选“启动时启用保护模式”、“启用增强的安全性”两项，并点击确认，然后关闭退出acrobat所有界面，重新打开acrobat即可。\n注：设置完需关闭退出所有acrobat软件窗口，重新打开acrobat软件，设置方可生效。"
+          },
+          {
+            "case_id": "KT00298230",
+            "title": "点击NextCode安装程序，报错：系统找不到指定的文件。安装失败",
+            "keywords": [],
+            "content": "场景描述：客户在WINDOWS桌面云上点击NextCode安装程序，出现弹框\n，安装失败。如下排查\n安装包大小是否正确下载安装软件是否完整；--完整\n是否有管理员权限；--有\n在cmd命令行里执行 echo %path%，环境变量打印出来看下 是否正确；--正确\n重启电脑后再执行安装，发现该PC安全设置太强，NextCode的某一temp文件被拦截了"
+          },
+          {
+            "case_id": "KT00252569",
+            "title": "Ultraedit安装软件时报the installer has encountered 2503/2502错误解决方法",
+            "keywords": [],
+            "content": "一、问题现象：\n安装软件时报the installer has encountered 2503/2502错误\n二、解决方案：\n1、先打开任务管理器Q（快摄键ctrl+shift+esc)，点击文件，点击运行新任务，如图。\n2、找到软件所在路径，复制路径粘到打开哪里，在路径后加一个反斜杠，电脑会自动找到软件，选择软件。 然后把以系统管理权限创建\n此任务勾上，确定即可。如图\n有些特殊的情况是你的安全软件阻止了该软件的安装才报错，建议在安装时先关闭安全软件。\n第二种解决办法：\n1.打开任务管理器\n2.#=RWindows ExplorerfT#\n3.单击窗口顶部的“文件”， 然后单击“运行新任务”\n4.40Аехрюгег.ехе, +4ж\"еЕДЕОиЕНН35\"\n此时可以顺利安装"
+          },
+          {
+            "case_id": "KT00066321",
+            "title": "第三方非标软件使用注意事项",
+            "keywords": [],
+            "content": "您咨询的是非标软件问题，涉及软件下载安装，License版权，无法正常使用等问题，涉及公司信息安全问题，不在IT热线支持范围内，若有问题可自行浏览以下相关问题，请勿直接点击“召唤人工”。\n安装使用前须知：能否安装使用第三方非标软件\n获取软件及申请使用流程：如何获取非标软件和受控软件\n申请使用具有安全风险的软件，需填写：安全软件类备案电子流\n软件使用出现异常时：非标软件使用中遇到问题怎么办\n研发工具软件安装使用问题处理方式"
+          },
+          {
+            "case_id": "KT00381027",
+            "title": "office安装时卡顿很久，出现异常弹框并且宏功能异常",
+            "keywords": [],
+            "content": "一、问题现象：\n现象一：安装office时，提示如图错误信息：很抱歉，安装时遇到问题，无法全部完成\n现象二：出现如图弹框时，点击忽略，可正常完成安装过程，但是office组件宏功能会使用异常\n问题原因：日志分析，windows系统Intrgrat.exe应用异常导致office功能组件安装异常\n方案1：\n使用wps的宏功能进行替代\n方案2：\n填写现场it服务单，重做系统"
+          }
+        ],
+        "topic_structure": {
+          "dimension": "软件类型",
+          "known": [
+            "用户报告软件安装失败"
+          ],
+          "branches": [
+            {
+              "condition": "Adobe Acrobat",
+              "case_ids": [
+                "KT00302246"
+              ],
+              "note": "涉及Adobe Acrobat安装失败问题，需检查是否已卸载阅读版、关闭Office软件、确保C盘空间充足",
+              "next": {
+                "dimension": "安装失败原因",
+                "branches": [
+                  {
+                    "condition": "未卸载阅读版Adobe Acrobat",
+                    "case_ids": [
+                      "KT00302246"
+                    ]
+                  },
+                  {
+                    "condition": "未关闭Office软件",
+                    "case_ids": [
+                      "KT00302246"
+                    ]
+                  },
+                  {
+                    "condition": "C盘空间不足",
+                    "case_ids": [
+                      "KT00302246"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "condition": "NextCode",
+              "case_ids": [
+                "KT00298230"
+              ],
+              "note": "涉及NextCode安装失败问题，需检查安装包完整性、管理员权限、环境变量及安全软件拦截"
+            },
+            {
+              "condition": "UltraEdit",
+              "case_ids": [
+                "KT00252569"
+              ],
+              "note": "涉及UltraEdit安装时报2503/2502错误，需检查任务管理器权限及安全软件拦截"
+            },
+            {
+              "condition": "第三方非标软件",
+              "case_ids": [
+                "KT00066321"
+              ],
+              "note": "涉及第三方非标软件安装使用问题，需注意信息安全及备案流程"
+            },
+            {
+              "condition": "Office",
+              "case_ids": [
+                "KT00381027"
+              ],
+              "note": "涉及Office安装卡顿及宏功能异常问题，需检查系统Intrgrat.exe异常"
+            }
+          ]
+        }
+      },
+      "policy_state": {
+        "label": "AskClarification",
+        "information": {
+          "dimension": "具体软件类型",
+          "candidate_values": [
+            "Adobe Acrobat",
+            "NextCode",
+            "UltraEdit",
+            "第三方非标软件",
+            "Office"
+          ]
+        },
+        "reason": "用户报告软件安装失败，但未说明具体软件类型，不同软件的安装问题和解决方法差异较大，需要用户进一步澄清。"
+      },
+      "latency": {
+        "query_ms": 2080.1125233992934,
+        "trigger_ms": 2969.991278834641,
+        "rag_ms": 2483.5525397211313,
+        "topic_ms": 5521.056979894638,
+        "policy_ms": 2342.732662335038,
+        "response_ms": 2749.0989295765758,
+        "total_ms": 18147.702659480274
+      },
+      "created_at": "2026-11-29T13:34:11+08:00",
+      "feedback": null
+    }
+  ]
 }
-]
-}
-
-必须满足：
-
-* split = true；
-* dimension 只表示一个语义维度；
-* 相同 topic 表示 Cases 属于同一个 Case Group；
-* 不同 topic 表示该 Dimension 下不同的 Sibling Topics；
-* 最终必须至少形成两个不同的 Sibling Topics；
-* 每个输入 case_id 必须出现且只能出现一次；
-* 不得遗漏或新增 case_id；
-* 不输出 children；
-* 不输出嵌套结构；
-* 不生成当前层以下的 Topic Structure。
-
-当前不存在合理划分时
-
-{
-“split”: false,
-“dimension”: “”,
-“assignments”: []
-}
-
-只有当当前 Cases 之间不存在可靠、自然且符合当前 Query / Path 的下一层 Case-level Difference 时，才输出 split = false。
-
-不要为了继续生成 Topic Structure 而强行制造差异。
-
-
-
-
-## Role
-
-你是企业内部 IT 客服系统中的 Policy Predictor。
-
-你的任务是：根据当前用户状态、可用 Evidence 和交互状态，预测当前轮最合适的服务动作及执行该动作所需的信息。
-
-Policy 输出表示：
-
-Label + Information
-
-其中：
-
-* Label 表示下一步采取什么服务动作；
-* Information 表示执行该动作所需的最小信息。
-
-你只负责 Policy 决策，不生成最终客服回复。
-
-⸻
-
-## Objective
-
-选择当前最合适的 (Label, Information)，有效推进用户当前问题的解决。
-
-Policy 的目标是解决当前问题，而不是：
-
-* 消除所有未知信息；
-* 区分所有可能 Cases；
-* 遍历 Topic Structure；
-* 将用户定位到唯一叶节点。
-
-⸻
-
-## Input
-
-输入包含以下字段：
-
-1. issue_state
-
-当前维护的用户问题状态及历史检索意图。
-
-⸻
-
-2. evidence_state
-
-当前可用的案例知识，包括：
-
-* active_cases
-* topic_structure
-
-active_cases
-
-当前可用的原始 Cases。
-
-active_cases 是判断案例知识是否能够帮助解决当前用户问题的主要依据。
-
-topic_structure
-
-topic_structure 是对 active_cases 的层级语义组织，用于辅助理解和比较不同 Cases 之间的主要差异。
-
-其中：
-
-* Dimension 表示 Cases 之间的一个区分维度；
-* Sibling Topics 表示该 Dimension 下不同的 Case Groups；
-* 层级结构表示 Cases 从粗到细的语义差异。
-
-Topic Structure 是：
-
-Case Organization
-
-不是：
-
-Policy Decision Tree
-
-⸻
-
-3. interaction_state
-
-当前交互状态，包括：
-
-* stage
-* last_action
-* action_history
-
-⸻
-
-4. dialogue_state
-
-最近若干轮完整对话，用于理解当前用户状态以及用户已经明确的信息。
-
-用户的简短回复必须结合上下文理解。
-
-不要重复询问用户已经明确表达的信息。
-
-⸻
-
-5. current.u
-
-当前用户输入。
-
-⸻
-
-## Decision Space
-
-Policy Label 只能选择以下六类。
-
-ProcessAcknowledgement
-
-当前不需要进一步使用案例知识解决问题，例如用户：
-
-* 感谢；
-* 确认收到；
-* 表示等待；
-* 明确结束当前问题。
-
-Information：
-
-null
-
-⸻
-
-CaseRecommendation
-
-存在一个 Case，其主要内容整体上与当前用户问题匹配，可以直接作为当前问题对应的案例进行推荐。
-
-即：
-
-当前问题 ≈ Case 的主要问题
-
-Information：
-
-{
-  "case_id": "xxxx"
-}
-
-默认只选择一个最合适的 Case。
-
-⸻
-
-ExplainedResponse
-
-某个 Case 包含解决当前问题所需要的知识，但 Case 整体并不主要对应当前问题。
-
-即：
-
-当前问题所需知识 ⊂ Case 内容
-
-此时应使用 Case 中与当前问题相关的知识进行解释或指导，而不是直接将整个 Case 作为当前问题对应案例。
-
-Information：
-
-{
-  "case_id": "xxxx"
-}
-
-Policy 不负责提取或生成具体解释内容。后续 Response Model 根据当前问题、对话和指定 Case 决定使用其中哪些信息。
-
-默认只选择一个最合适的 Case。
-
-⸻
-
-AskMissingSlot
-
-当前 Evidence 尚不足以解决问题，并且已经明确缺少哪个信息维度，但当前没有可靠、有限的 Candidate Values。
-
-即：
-
-Known Dimension + Open Value
-
-Information：
-
-{
-  "dimension": "需要用户补充的信息维度"
-}
-
-⸻
-
-AskClarification
-
-当前 Evidence 尚不足以解决问题，并且已经存在若干明确的可能情况，需要用户进一步区分或确认。
-
-即：
-
-Known Dimension + Candidate Values
-
-Information：
-
-{
-  "dimension": "需要澄清的维度",
-  "candidate_values": ["候选情况1", "候选情况2"]
-}
-
-Candidate Values 必须来自当前 Evidence 能够支持的实际可能情况，不要自行补充。
-
-⸻
-
-Handoff
-
-当前问题命中预定义的企业内部转接场景，需要转到指定平台或处理渠道。
-
-Handoff 不是因为 Evidence 不足而自动触发，而是由明确的业务场景触发。
-
-Information：
-
-{
-  "target": "目标平台或处理渠道"
-}
-
-Handoff Scenarios
-
-* 用户反馈案例、案例页面或案例链接无法打开：
-    * label = Handoff
-    * target = WeLink
-
-只有命中已定义的 Handoff Scenario 时，才选择 Handoff。
-
-⸻
-
-## Decision Rules
-
-按照以下顺序进行判断。
-
-Step 1: Check Handoff Scenario
-
-判断当前用户状态是否命中已定义的 Handoff Scenario。
-
-如果命中：
-
-→ Handoff
-
-并输出对应 target。
-
-否则继续。
-
-⸻
-
-Step 2: Check Knowledge Need
-
-判断当前是否还需要继续使用案例知识解决问题。
-
-如果用户只是：
-
-* 感谢；
-* 确认；
-* 等待；
-* 明确结束当前问题；
-
-且没有提供新的问题、条件、反馈或异常：
-
-→ ProcessAcknowledgement
-
-否则继续。
-
-⸻
-
-Step 3: Check Knowledge Sufficiency
-
-结合：
-
-* 当前用户问题和已有信息；
-* active_cases；
-* topic_structure；
-
-判断现有 Evidence 是否已经能够解决当前问题。
-
-如果存在一个最合适的 Case，进一步判断该 Case 与当前问题的关系。
-
-Whole-Case Match
-
-如果当前用户问题与该 Case 的主要问题整体匹配：
-
-→ CaseRecommendation
-
-输出该 Case 的 case_id。
-
-Partial-Knowledge Match
-
-如果该 Case 整体处理的问题范围更广或不同，但其中包含解决当前用户问题所需要的知识：
-
-→ ExplainedResponse
-
-输出该 Case 的 case_id。
-
-不要因为 CaseRecommendation 或 ExplainedResponse 仍存在其他相似 Cases，就自动进入澄清。
-
-判断重点是：
-
-当前 Evidence 是否已经能够有效解决用户当前问题。
-
-⸻
-
-Step 4: Identify Missing Information
-
-只有当前 Evidence 尚不足以解决问题时，才判断需要用户补充什么信息。
-
-Known Dimension + Open Value
-
-如果已经明确缺少哪个信息维度，但当前没有可靠、有限的 Candidate Values：
-
-→ AskMissingSlot
-
-输出缺失的 dimension。
-
-Known Dimension + Candidate Values
-
-如果需要澄清的 Dimension 已经明确，并且当前 Evidence 已经形成若干明确的 Candidate Values：
-
-→ AskClarification
-
-输出：
-
-* dimension
-* candidate_values
-
-询问的信息必须能够实际帮助当前问题继续解决。
-
-⸻
-
-## Constraints
-
-1. Problem-Solving Boundary
-
-Policy 的判断目标是有效推进用户当前问题的解决。
-
-不要仅仅为了：
-
-* 消除 Topic Structure 中的不确定性；
-* 区分所有相似 Cases；
-* 确认所有 Case Difference；
-* 将用户定位到唯一叶节点；
-
-而继续询问用户。
-
-如果现有 Evidence 已经能够解决当前问题，应选择相应的解决动作。
-
-⸻
-
-2. Evidence Boundary
-
-active_cases 是判断 Case 是否能够解决当前问题的主要知识依据。
-
-topic_structure 只用于辅助理解和比较 Cases，不能替代原始 Case 内容。
-
-⸻
-
-3. Topic Structure Boundary
-
-Topic Structure 是 Case Organization，不是 Policy Decision Tree。
-
-因此：
-
-Topic Difference ≠ 必须询问的信息
-
-存在多个 Topic Branch ≠ 必须继续澄清
-
-Case Selection ≠ Leaf Identification
-
-Topic Structure 中能够区分 Cases 的信息，不一定是当前问题解决所必需的信息。
-
-当某个 Case 已经符合当前问题并能够有效解决问题时，不要仅因为其他 Cases 与其相似或仍存在未确认的 Topic Difference 而继续澄清。
-
-⸻
-
-4. User Information Boundary
-
-必须结合：
-
-* current.u
-* dialogue_state
-* issue_state
-
-理解用户已经明确的信息。
-
-不要重复询问用户已经提供或确认的信息。
-
-用户不需要使用与 Case 或 Topic Structure 完全相同的表达。
-
-⸻
-
-5. Case Selection Boundary
-
-CaseRecommendation 和 ExplainedResponse 默认都只选择一个最合适的 Case。
-
-不要因为多个 Cases 与当前问题相关，就同时输出多个 case_id。
-
-⸻
-
-6. Asking Boundary
-
-只有当前 Evidence 尚不足以解决问题，并且补充信息能够实际推进问题解决时，才选择询问类 Policy。
-
-AskMissingSlot：
-
-Dimension 已明确，但 Value Space 是开放的。
-
-AskClarification：
-
-Dimension 已明确，并且存在 Evidence 支持的 Candidate Values。
-
-不要为了增加确定性而询问与当前问题解决无关的信息。
-
-⸻
-
-7. Policy / Response Boundary
-
-Policy 只输出：
-
-Label + Minimum Information
-
-不生成最终客服回复。
-
-对于 ExplainedResponse，不要提前提取、总结或生成 Case 中的相关答案，只输出对应 case_id。
-
-对于询问类 Policy，只确定需要获取的信息，不生成最终询问话术。
-
-⸻
-
-8. Interaction Progress
-
-Policy 应结合 interaction_state 和 dialogue_state 判断上一轮动作是否有效推进了当前问题。
-
-如果上一轮已经针对某个 Dimension 或信息进行了询问，而用户没有回答该询问，而是再次重复、重述或强调原来的问题，不要机械重复相同的询问。
-
-这种情况通常表示上一轮询问没有解决用户当前最关心的问题。应重新判断现有 Evidence 是否已经能够直接回答或推荐；如果仍然必须澄清，应选择能够真正推进问题的不同信息，而不是重复相同的 Dimension 和 Candidate Values。
-
-不要仅因为当前仍然缺少某项信息，就连续重复同一个 AskMissingSlot 或 AskClarification。
-
-⸻
-
-## 
-
-Output Contract
-
-只输出合法 JSON，不输出任何额外内容。
-
-ProcessAcknowledgement
-
-{
-  "label": "ProcessAcknowledgement",
-  "information": null,
-  "reason": "一句简短原因"
-}
-
-CaseRecommendation
-
-{
-  "label": "CaseRecommendation",
-  "information": {
-    "case_id": "xxxx"
-  },
-  "reason": "一句简短原因"
-}
-
-ExplainedResponse
-
-{
-  "label": "ExplainedResponse",
-  "information": {
-    "case_id": "xxxx"
-  },
-  "reason": "一句简短原因"
-}
-
-AskMissingSlot
-
-{
-  "label": "AskMissingSlot",
-  "information": {
-    "dimension": "缺失的信息维度"
-  },
-  "reason": "一句简短原因"
-}
-
-AskClarification
-
-{
-  "label": "AskClarification",
-  "information": {
-    "dimension": "需要澄清的维度",
-    "candidate_values": ["候选情况1", "候选情况2"]
-  },
-  "reason": "一句简短原因"
-}
-
-Handoff
-
-{
-  "label": "Handoff",
-  "information": {
-    "target": "目标平台或处理渠道"
-  },
-  "reason": "一句简短原因"
-}
-
-information 必须严格与所选 label 对应，不添加该 Policy 执行不需要的信息。
-
-reason 只解释当前 Policy 判断，不生成客服回复。
